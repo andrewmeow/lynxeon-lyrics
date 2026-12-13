@@ -1,0 +1,57 @@
+name: Publish Lynxeon Lyrics v0.4.0-beta
+on:
+  push:
+    branches: [release/v0.4.0-beta]
+    paths: [.github/workflows/publish-beta.yml]
+permissions:
+  contents: write
+jobs:
+  publish:
+    if: github.repository == 'andrewmeow/lynxeon-lyrics'
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - name: Verify the public release tag
+        shell: pwsh
+        run: |
+          git clone --depth 1 --branch v0.4.0-beta https://github.com/andrewmeow/lynxeon-lyrics.git source
+          if ($LASTEXITCODE -or (git -C source rev-parse HEAD) -ne 'e4bfe3140a639bede7a1517f43b6a22074071a3d') {
+            throw 'Unexpected release commit'
+          }
+      - name: Test, build and package the x86 plug-in
+        shell: pwsh
+        run: |
+          .\source\build.ps1
+          $zip = 'LynxeonLyrics-0.4.0-beta-x86.zip'
+          Compress-Archive -Path source\out\package\* -DestinationPath $zip
+          Expand-Archive $zip verify
+          foreach ($item in 'gen_lyrics.dll','LICENSE','LICENSE.json.txt','README.md','docs/README.ru.md','docs/images/lyrics.png','docs/images/search.png') {
+            if ((Get-FileHash "source/out/package/$item").Hash -ne (Get-FileHash "verify/$item").Hash) {
+              throw "Verification failed for $item"
+            }
+          }
+          if ((Get-ChildItem verify -File -Recurse).Count -ne 7) { throw 'Unexpected archive contents' }
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash
+          @"
+          **Download [$zip](https://github.com/andrewmeow/lynxeon-lyrics/releases/download/v0.4.0-beta/$zip)** for Winamp x86 on Windows.
+
+          Close Winamp, extract the archive and copy only **gen_lyrics.dll** to the Winamp **Plugins** folder. Back up any existing DLL with that name first. Restart Winamp and choose **Lyrics** from the main context menu.
+
+          - Dockable panel with synced highlighting, auto-scroll and adjustable delay
+          - LRCLIB search, alternate recordings and local LRC or TXT files
+          - Optional disk cache and English or Russian controls
+
+          When the panel is open it may send the song title and artist to LRCLIB. The audio stays on your computer. This unsigned beta targets Winamp 5.9.2 with the classic skin.
+
+          [Инструкция на русском](https://github.com/andrewmeow/lynxeon-lyrics/blob/v0.4.0-beta/docs/README.ru.md)
+
+          ZIP SHA-256 — $hash
+          "@ | Set-Content notes.md -Encoding utf8
+      - name: Publish the prerelease
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v0.4.0-beta LynxeonLyrics-0.4.0-beta-x86.zip --repo andrewmeow/lynxeon-lyrics --verify-tag --prerelease --title "Lynxeon Lyrics 0.4.0 Public Beta" --notes-file notes.md
+          if ($LASTEXITCODE) { throw 'Release creation failed' }
+          gh release view v0.4.0-beta --repo andrewmeow/lynxeon-lyrics --json url,isPrerelease,assets
